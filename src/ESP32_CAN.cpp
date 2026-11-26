@@ -15,6 +15,7 @@ bool ESP32_CAN::begin() {
     }
 
     if (twai_start() != ESP_OK) {
+        twai_driver_uninstall();
         return false;
     }
 
@@ -30,6 +31,9 @@ void ESP32_CAN::printStatus() {
 }
 
 bool ESP32_CAN::write(const CAN_message_t &msg) {
+    if (msg.len > sizeof(msg.buf)) {
+        return false;
+    }
     twai_message_t tmsg = {};
     tmsg.identifier = msg.id;
     tmsg.data_length_code = msg.len;
@@ -42,17 +46,25 @@ bool ESP32_CAN::write(const CAN_message_t &msg) {
 }
 
 bool ESP32_CAN::read(CAN_message_t &msg) {
-    twai_message_t tmsg;
+    twai_message_t tmsg = {};
 
     if (twai_receive(&tmsg, 0) != ESP_OK) {
         return false;
     }
 
+    // Noncompliant DLC values must never overrun the eight-byte buffer.
+    if (tmsg.data_length_code > sizeof(msg.buf)) {
+        return false;
+    }
+
+    msg = CAN_message_t{};
     msg.id = tmsg.identifier;
     msg.len = tmsg.data_length_code;
     msg.flags.extended = tmsg.extd;
     msg.flags.remote = tmsg.rtr;
 
-    memcpy(msg.buf, tmsg.data, msg.len);
+    if (!msg.flags.remote) {
+        memcpy(msg.buf, tmsg.data, msg.len);
+    }
     return true;
 }

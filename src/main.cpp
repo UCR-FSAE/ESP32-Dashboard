@@ -1,35 +1,51 @@
 #include <Arduino.h>
 #include "ESP32_CAN.h"
-
-// CAN messages
-static CAN_message_t CAN_outMsg1;
-static CAN_message_t CAN_outMsg2;
-
-char msgBuf[] = {'h','e','l','l','o','b','r','o'};
+#include "TorqueReadings.h"
+#include "MotorTemperatureReading.h"
 
 ESP32_CAN Can;
+TorqueReadings torque;
+MotorTemperatureReading motorTemperature;
 
 void setup() {
     Serial.begin(9600);
 
     if (!Can.begin()) {
         Serial.println("CAN init failed!");
-        while (1);
+        while (true) {
+            delay(1000);
+        }
     }
-
-    CAN_outMsg1.len = CAN_outMsg2.len = 8;
-    CAN_outMsg1.id = CAN_outMsg2.id = 0xC0;
-
-    memcpy(CAN_outMsg1.buf, msgBuf, 8);
-    memcpy(CAN_outMsg2.buf, msgBuf, 8);
-
-    Serial.println("Setup complete. Sending data over CAN.");
 }
 
 void loop() {
-    Serial.println(Can.write(CAN_outMsg1) ? "MSG1 sent" : "MSG1 FAILED");
-    Serial.println(Can.write(CAN_outMsg2) ? "MSG2 sent" : "MSG2 FAILED");
-    Can.printStatus();
-    // CAN TX = D4, RX = D3
-    delay(100);
+    CAN_message_t msg;
+    // bound reading batches to run on a busy bus.
+    for (unsigned count = 0; count < 64 && Can.read(msg); ++count) {
+        const uint32_t receivedMs = millis();
+        torque.parse(msg, receivedMs);
+        motorTemperature.parse(msg, receivedMs);
+    }
+    static uint32_t lastPrintMs = 0;
+    const uint32_t nowMs = millis();
+    if (static_cast<uint32_t>(nowMs - lastPrintMs) >= 100) {
+        lastPrintMs = nowMs;
+        if (!torque.hasReading) {
+            Serial.println("Torque: waiting for reading");
+        } else if (!torque.isFresh(nowMs)) {
+      //NOTE potentially remove for actual dash, might be useful to know now for debugging 
+            Serial.println("Torque: no reading for at least 1 second");
+        } else {
+            Serial.printf("Requested: %.1f Nm | Actual: %.1f Nm\n", torque.commandedTorque, torque.torqueFeedback);
+        }
+        if (!motorTemperature.hasReading) {
+            Serial.println("Motor temp: waiting for reading");
+        } else if (!motorTemperature.isFresh(nowMs)) {
+      //NOTE potentially remove for actual dash, might be useful to know now for debugging 
+            Serial.println("Motor temp: no reading for at least 1 second");
+        } else {
+            Serial.printf("Motor temp: %.1f C\n", motorTemperature.motorTemp);
+        }
+    }
+    delay(1);
 }
